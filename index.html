@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>工程數據彙整小幫手</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --ink:#1f2a24;
+    --paper:#f6f3ec;
+    --line:#c9bfa9;
+    --accent:#4a6b52;
+    --accent-dark:#33493b;
+    --warn:#a4572b;
+    --mono: "Courier New", monospace;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+    background:var(--paper);
+    color:var(--ink);
+    line-height:1.6;
+    padding:32px 16px 80px;
+  }
+  .wrap{max-width:1000px;margin:0 auto;}
+  h1{
+    font-size:1.6rem;
+    letter-spacing:0.04em;
+    margin:0 0 4px;
+    border-bottom:3px solid var(--accent-dark);
+    padding-bottom:12px;
+  }
+  .sub{color:#6b6253;font-size:0.9rem;margin:0 0 28px;}
+  .step{
+    background:#fff;
+    border:1px solid var(--line);
+    border-radius:4px;
+    padding:18px 20px;
+    margin-bottom:18px;
+  }
+  .step h2{
+    font-size:1rem;
+    margin:0 0 10px;
+    display:flex;align-items:center;gap:10px;
+  }
+  .step h2 .num{
+    background:var(--accent-dark);color:#fff;
+    width:24px;height:24px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    font-size:0.8rem;flex-shrink:0;
+  }
+  .step.disabled{opacity:0.45;pointer-events:none;}
+  input[type=file]{font-size:0.9rem;}
+  select, input[type=number]{
+    font-size:0.9rem;padding:5px 6px;
+    border:1px solid var(--line);border-radius:3px;
+    background:#fdfbf7;
+  }
+  label{font-size:0.9rem;color:#4a4438;margin-right:6px;}
+  .row{display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-bottom:8px;}
+  table{border-collapse:collapse;width:100%;font-size:0.83rem;margin-top:10px;}
+  th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:middle;}
+  th{background:#ece6d8;font-weight:600;}
+  td.val{font-family:var(--mono);}
+  .matched{color:var(--accent-dark);}
+  .unmatched{color:var(--warn);}
+  .ok{color:var(--accent-dark);}
+  .bad{color:var(--warn);}
+  button{
+    background:var(--accent-dark);color:#fff;border:none;
+    padding:10px 22px;border-radius:3px;font-size:0.95rem;
+    cursor:pointer;letter-spacing:0.03em;
+  }
+  button:hover{background:var(--accent);}
+  button:disabled{background:#b9b2a3;cursor:not-allowed;}
+  .hint{font-size:0.82rem;color:#83796a;margin-top:6px;}
+  .badge{
+    display:inline-block;font-size:0.75rem;padding:2px 8px;
+    border-radius:10px;background:#e4ecdf;color:var(--accent-dark);
+    margin-left:6px;white-space:nowrap;
+  }
+  .badge.warn{background:#f5e3d4;color:var(--warn);}
+  .status{font-size:0.9rem;margin-top:10px;}
+  .table-scroll{max-height:480px;overflow:auto;border:1px solid var(--line);}
+  .table-scroll table{margin:0;}
+  .table-scroll th{position:sticky;top:0;}
+  small.fname{display:block;color:#83796a;font-size:0.75rem;}
+  .summary{font-size:0.85rem;margin-top:14px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>工程數據彙整小幫手</h1>
+  <p class="sub">上傳「範本工程數據統計表」與多份「現場單一產線、單月份原料用量」報表(可一次選取30份以上),系統會逐一比對產線、月份與原料欄位,彙整寫入範本對應位置,最後輸出一份更新後的統計表。</p>
+
+  <!-- Step 1 -->
+  <div class="step" id="step1">
+    <h2><span class="num">1</span> 上傳範本工程數據統計表(.xlsx)</h2>
+    <input type="file" id="templateFile" accept=".xlsx,.xls">
+    <p class="hint">範本內需含各產線分頁(吊一組、滾一組…),每個分頁需有「比重」列以定位原料欄位。</p>
+    <div id="templateStatus" class="status"></div>
+  </div>
+
+  <!-- Step 2 -->
+  <div class="step disabled" id="step2">
+    <h2><span class="num">2</span> 上傳現場報表(可多選,至少30份)</h2>
+    <input type="file" id="fieldFiles" accept=".xlsx,.xls,.csv" multiple>
+    <p class="hint">每份檔案視為「一條產線、一個月份」的原料用量資料。系統會自動依「欄位名稱比對結果」猜測對應產線,並嘗試從檔案中偵測月份;猜測錯誤可在下方表格手動修正。</p>
+    <div id="fieldStatus" class="status"></div>
+  </div>
+
+  <!-- Step 3 -->
+  <div class="step disabled" id="step3">
+    <h2><span class="num">3</span> 確認每份報表的產線與月份</h2>
+    <div class="table-scroll" id="batchTableWrap"></div>
+  </div>
+
+  <!-- Step 4 -->
+  <div class="step disabled" id="step4">
+    <h2><span class="num">4</span> 產生彙整檔</h2>
+    <button id="generateBtn">產生並下載更新後的統計表</button>
+    <div id="genStatus" class="status"></div>
+  </div>
+
+</div>
+
+<script>
+let templateWb = null;
+let sheetInfo = {}; // sheetName -> {aoa, materialNameRowIdx, monthStartRowIdx, materialCols:[{colIdx,name}]}
+let batch = []; // {file, name, aoa, headers:[{colIdx,name}], headerRowIdx, valueRowIdx, guessedSheet, guessedMonth, matchCount}
+
+const norm = s => (s===undefined||s===null) ? '' : String(s).replace(/\s+/g,'').replace(/\n/g,'').trim();
+
+function setStep(id, enabled){
+  document.getElementById(id).classList.toggle('disabled', !enabled);
+}
+
+// ---------- Step 1: template upload ----------
+document.getElementById('templateFile').addEventListener('change', async (e)=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const data = await file.arrayBuffer();
+  templateWb = XLSX.read(data, {type:'array'});
+  sheetInfo = {};
+
+  let okSheets = 0;
+  templateWb.SheetNames.forEach(name=>{
+    const ws = templateWb.Sheets[name];
+    const aoa = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+
+    let compareRowIdx = -1;
+    for(let r=0;r<aoa.length;r++){
+      for(let c=0;c<aoa[r].length;c++){
+        if(norm(aoa[r][c]) === '比重'){ compareRowIdx = r; break; }
+      }
+      if(compareRowIdx>=0) break;
+    }
+    if(compareRowIdx<0) return; // skip sheets without 比重 row
+
+    const materialNameRowIdx = compareRowIdx - 1;
+    const materialCols = [];
+    const nameRow = aoa[materialNameRowIdx] || [];
+    for(let c=1;c<nameRow.length;c++){
+      const nm = norm(nameRow[c]);
+      if(nm) materialCols.push({colIdx:c, name:nm});
+    }
+
+    let monthStartRowIdx = -1;
+    for(let r=compareRowIdx+1; r<aoa.length; r++){
+      const v = aoa[r][0];
+      const vn = typeof v==='number'? v : (/^\d+$/.test(String(v).trim())? +v : null);
+      if(vn!==null && vn>=1 && vn<=12){ monthStartRowIdx = r; break; }
+    }
+
+    sheetInfo[name] = {aoa, materialNameRowIdx, monthStartRowIdx, materialCols};
+    okSheets++;
+  });
+
+  const statusEl = document.getElementById('templateStatus');
+  statusEl.innerHTML = `已讀取範本,共 ${templateWb.SheetNames.length} 個分頁,其中 <b>${okSheets}</b> 個分頁可作為彙整對象(偵測到「比重」列)。`;
+
+  setStep('step2', okSheets>0);
+});
+
+// ---------- Step 2: batch field files ----------
+document.getElementById('fieldFiles').addEventListener('change', async (e)=>{
+  const files = Array.from(e.target.files);
+  if(files.length===0) return;
+
+  batch = [];
+  for(const file of files){
+    const data = await file.arrayBuffer();
+    const wb = XLSX.read(data, {type:'array'});
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const aoa = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+
+    const headerRowIdx = 0, valueRowIdx = 1;
+    const headers = [];
+    const hrow = aoa[headerRowIdx] || [];
+    for(let c=0;c<hrow.length;c++){
+      const nm = norm(hrow[c]);
+      if(nm) headers.push({colIdx:c, name:nm});
+    }
+
+    // guess best matching sheet by header-name overlap
+    let bestSheet = null, bestCount = -1;
+    for(const [sname, info] of Object.entries(sheetInfo)){
+      const matNames = new Set(info.materialCols.map(m=>m.name));
+      let cnt = 0;
+      headers.forEach(h=>{ if(matNames.has(h.name)) cnt++; });
+      if(cnt>bestCount){ bestCount=cnt; bestSheet=sname; }
+    }
+
+    // guess month: scan all cells for "月份" / "月 份" label, take nearby numeric cell; else scan filename for number
+    let guessedMonth = '';
+    for(let r=0;r<Math.min(aoa.length,10) && guessedMonth==='';r++){
+      for(let c=0;c<aoa[r].length;c++){
+        if(/月\s*份/.test(String(aoa[r][c]))){
+          const candidates = [aoa[r][c+1], aoa[r+1]?aoa[r+1][c]:undefined, aoa[r][c]];
+          for(const cand of candidates){
+            const m = String(cand).match(/(\d{1,2})/);
+            if(m && +m[1]>=1 && +m[1]<=12){ guessedMonth = +m[1]; break; }
+          }
+        }
+      }
+    }
+    if(guessedMonth===''){
+      const m = file.name.match(/(\d{1,2})\s*月/);
+      if(m && +m[1]>=1 && +m[1]<=12) guessedMonth = +m[1];
+    }
+
+    batch.push({
+      file, name: file.name, aoa, headers, headerRowIdx, valueRowIdx,
+      guessedSheet: bestSheet, guessedMonth, matchCount: bestCount
+    });
+  }
+
+  document.getElementById('fieldStatus').innerHTML = `已讀取 <b>${batch.length}</b> 份現場報表,請於下方確認/修正每份報表的對應產線與月份。`;
+  setStep('step3', true);
+  buildBatchTable();
+});
+
+function buildBatchTable(){
+  let html = `<table><tr>
+    <th style="min-width:200px;">檔案</th>
+    <th>對應產線分頁</th>
+    <th>月份(1-12)</th>
+    <th>欄位比對狀況</th>
+  </tr>`;
+  batch.forEach((item, idx)=>{
+    const info = sheetInfo[item.guessedSheet];
+    const totalMat = info ? info.materialCols.length : 0;
+    let sheetOptions = '';
+    Object.keys(sheetInfo).forEach(sname=>{
+      const sel = sname===item.guessedSheet ? 'selected' : '';
+      sheetOptions += `<option value="${sname}" ${sel}>${sname}</option>`;
+    });
+    const statusClass = item.matchCount>0 ? 'ok' : 'bad';
+    html += `<tr>
+      <td>${item.name}</td>
+      <td><select data-idx="${idx}" class="sheetSel" onchange="onSheetChange(this)">${sheetOptions}</select></td>
+      <td><input type="number" min="1" max="12" data-idx="${idx}" class="monthInput" value="${item.guessedMonth}" style="width:60px;" onchange="onMonthChange(this)"></td>
+      <td class="${statusClass}">比對 ${item.matchCount} / ${totalMat} 項<span class="badge ${item.matchCount>0?'':'warn'}">${item.matchCount>0?'已比對':'請確認分頁'}</span></td>
+    </tr>`;
+  });
+  html += '</table>';
+  document.getElementById('batchTableWrap').innerHTML = html;
+  setStep('step4', true);
+}
+
+function onSheetChange(sel){
+  const idx = +sel.getAttribute('data-idx');
+  batch[idx].guessedSheet = sel.value;
+  const info = sheetInfo[sel.value];
+  const matNames = new Set(info.materialCols.map(m=>m.name));
+  let cnt = 0;
+  batch[idx].headers.forEach(h=>{ if(matNames.has(h.name)) cnt++; });
+  batch[idx].matchCount = cnt;
+  buildBatchTable();
+}
+
+function onMonthChange(inp){
+  const idx = +inp.getAttribute('data-idx');
+  const v = parseInt(inp.value);
+  batch[idx].guessedMonth = (v>=1 && v<=12) ? v : '';
+}
+
+// ---------- Step 4: generate ----------
+document.getElementById('generateBtn').addEventListener('click', ()=>{
+  const genStatus = document.getElementById('genStatus');
+
+  // deep-copy aoa for each sheet
+  const aoaMap = {};
+  Object.entries(sheetInfo).forEach(([sname, info])=>{
+    aoaMap[sname] = info.aoa.map(row=>row.slice());
+  });
+
+  let totalWritten = 0, skipped = [];
+
+  batch.forEach(item=>{
+    const sname = item.guessedSheet;
+    const month = item.guessedMonth;
+    const info = sheetInfo[sname];
+    if(!sname || !info || !month){
+      skipped.push(`${item.name}(缺少分頁或月份設定)`);
+      return;
+    }
+    const aoa = aoaMap[sname];
+
+    // find or create target row for this month
+    let targetRow = -1;
+    if(info.monthStartRowIdx>=0){
+      for(let r=info.monthStartRowIdx;r<aoa.length;r++){
+        const v = aoa[r][0];
+        const vn = typeof v==='number'? v : (/^\d+$/.test(String(v).trim())? +v : null);
+        if(vn === month){ targetRow = r; break; }
+      }
+      if(targetRow<0){
+        let insertAt = aoa.length;
+        for(let r=info.monthStartRowIdx;r<aoa.length;r++){
+          const v = aoa[r][0];
+          const vn = typeof v==='number'? v : (/^\d+$/.test(String(v).trim())? +v : null);
+          if(vn===null){ insertAt=r; break; }
+          if(vn>month){ insertAt=r; break; }
+        }
+        const newRow = new Array(aoa[info.monthStartRowIdx].length).fill('');
+        newRow[0] = month;
+        aoa.splice(insertAt,0,newRow);
+        targetRow = insertAt;
+      }
+    } else {
+      const newRow = [];
+      newRow[0] = month;
+      aoa.push(newRow);
+      targetRow = aoa.length-1;
+    }
+
+    const maxCol = Math.max(...info.materialCols.map(m=>m.colIdx));
+    while(aoa[targetRow].length <= maxCol) aoa[targetRow].push('');
+
+    // map field headers -> material cols by exact normalized-name match
+    const matByName = {};
+    info.materialCols.forEach(m=>{ matByName[m.name] = m.colIdx; });
+
+    let written = 0;
+    item.headers.forEach(h=>{
+      const col = matByName[h.name];
+      if(col===undefined) return;
+      let val = item.aoa[item.valueRowIdx] ? item.aoa[item.valueRowIdx][h.colIdx] : '';
+      if(val==='') val = 0;
+      aoa[targetRow][col] = val;
+      written++;
+    });
+    totalWritten += written;
+  });
+
+  // write back sheets
+  Object.entries(aoaMap).forEach(([sname, aoa])=>{
+    templateWb.Sheets[sname] = XLSX.utils.aoa_to_sheet(aoa);
+  });
+
+  const out = XLSX.write(templateWb, {bookType:'xlsx', type:'array'});
+  const blob = new Blob([out], {type:'application/octet-stream'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `工程數據統計表_彙整更新.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+
+  let html = `已處理 ${batch.length} 份報表,共寫入 ${totalWritten} 項數值,檔案已下載。`;
+  if(skipped.length){
+    html += `<br><span class="bad">以下報表未處理(缺少分頁或月份設定):</span><ul>` + skipped.map(s=>`<li>${s}</li>`).join('') + `</ul>`;
+  }
+  genStatus.innerHTML = html;
+});
+</script>
+</body>
+</html>
